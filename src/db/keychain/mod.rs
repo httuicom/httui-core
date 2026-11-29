@@ -1,7 +1,16 @@
-#[cfg(not(test))]
-use keyring::Entry;
+//! Secret storage in the OS keychain.
+//!
+//! On macOS every secret lives in one keychain item (see `vault.rs`); on
+//! other platforms each secret is its own item, with the secret key as the
+//! account. Windows Credential Manager caps a credential blob at ~2.5 KB,
+//! too small for a vault, and only macOS prompts per item per release.
 
-#[cfg(not(test))]
+use once_cell::sync::Lazy;
+
+mod item_store;
+#[cfg(any(test, target_os = "macos"))]
+mod vault;
+
 const SERVICE: &str = "httui-notes";
 
 /// Sentinel value stored in SQLite when the real value is in the keychain.
@@ -48,23 +57,49 @@ fn forced_failure() -> Option<String> {
     None
 }
 
-/// Test-only in-memory keychain: a process-wide `HashMap` that
-/// `store_secret`/`get_secret`/`delete_secret` route through when built
-/// with `cfg(test)`. Why this exists: on macOS the OS keychain prompts
-/// for the login password on every test run because `cargo test` rebuilds
-/// the test binary with a new hash and the "Always Allow" ACL is bound
-/// to the binary signature. The `keyring` crate's own `mock` backend is
-/// `EntryOnly` (each `Entry::new` returns a fresh credential with no
-/// shared store), so we need our own map for store/get to be symmetric.
-#[cfg(test)]
-static TEST_KEYCHAIN: std::sync::Mutex<Option<std::collections::HashMap<String, String>>> =
-    std::sync::Mutex::new(None);
+/// How secret keys map onto keychain items.
+trait SecretStore: Send + Sync {
+    fn store(&self, key: &str, value: &str) -> Result<(), String>;
+    fn get(&self, key: &str) -> Result<Option<String>, String>;
+    fn delete(&self, key: &str) -> Result<(), String>;
+}
 
+/// One keychain item per secret.
+#[cfg(any(test, not(target_os = "macos")))]
+struct PerItemStore<I>(I);
+
+#[cfg(any(test, not(target_os = "macos")))]
+impl<I: item_store::ItemStore> SecretStore for PerItemStore<I> {
+    fn store(&self, key: &str, value: &str) -> Result<(), String> {
+        self.0.set(SERVICE, key, value)
+    }
+    fn get(&self, key: &str) -> Result<Option<String>, String> {
+        self.0.get(SERVICE, key)
+    }
+    fn delete(&self, key: &str) -> Result<(), String> {
+        self.0.delete(SERVICE, key)
+    }
+}
+
+/// `cargo test` must never reach the OS keychain: on macOS it prompts for
+/// the login password on every run, because each rebuilt test binary has
+/// a new signature and the "Always Allow" ACL is bound to it. Test builds
+/// keep the platform's item layout over an in-memory store.
+#[cfg(not(test))]
+type PlatformItems = item_store::KeyringItems;
 #[cfg(test)]
-fn with_test_keychain<R>(f: impl FnOnce(&mut std::collections::HashMap<String, String>) -> R) -> R {
-    let mut guard = TEST_KEYCHAIN.lock().expect("test keychain mutex poisoned");
-    let map = guard.get_or_insert_with(std::collections::HashMap::new);
-    f(map)
+type PlatformItems = item_store::MemoryItems;
+
+fn platform_store() -> &'static dyn SecretStore {
+    static STORE: Lazy<Box<dyn SecretStore>> = Lazy::new(|| {
+        let items = PlatformItems::default();
+        #[cfg(target_os = "macos")]
+        let store: Box<dyn SecretStore> = Box::new(vault::VaultStore::new(items));
+        #[cfg(not(target_os = "macos"))]
+        let store: Box<dyn SecretStore> = Box::new(PerItemStore(items));
+        store
+    });
+    STORE.as_ref()
 }
 
 /// Store a secret in the OS keychain.
@@ -72,18 +107,7 @@ pub fn store_secret(key: &str, value: &str) -> Result<(), String> {
     if let Some(err) = forced_failure() {
         return Err(err);
     }
-    #[cfg(test)]
-    {
-        with_test_keychain(|m| m.insert(key.to_string(), value.to_string()));
-        Ok(())
-    }
-    #[cfg(not(test))]
-    {
-        let entry = Entry::new(SERVICE, key).map_err(|e| format!("Keychain error: {}", e))?;
-        entry
-            .set_password(value)
-            .map_err(|e| format!("Failed to store secret: {}", e))
-    }
+    platform_store().store(key, value)
 }
 
 /// Retrieve a secret from the OS keychain.
@@ -91,19 +115,7 @@ pub fn get_secret(key: &str) -> Result<Option<String>, String> {
     if let Some(err) = forced_failure() {
         return Err(err);
     }
-    #[cfg(test)]
-    {
-        Ok(with_test_keychain(|m| m.get(key).cloned()))
-    }
-    #[cfg(not(test))]
-    {
-        let entry = Entry::new(SERVICE, key).map_err(|e| format!("Keychain error: {}", e))?;
-        match entry.get_password() {
-            Ok(value) => Ok(Some(value)),
-            Err(keyring::Error::NoEntry) => Ok(None),
-            Err(e) => Err(format!("Failed to get secret: {}", e)),
-        }
-    }
+    platform_store().get(key)
 }
 
 /// Delete a secret from the OS keychain.
@@ -111,20 +123,7 @@ pub fn delete_secret(key: &str) -> Result<(), String> {
     if let Some(err) = forced_failure() {
         return Err(err);
     }
-    #[cfg(test)]
-    {
-        with_test_keychain(|m| m.remove(key));
-        Ok(())
-    }
-    #[cfg(not(test))]
-    {
-        let entry = Entry::new(SERVICE, key).map_err(|e| format!("Keychain error: {}", e))?;
-        match entry.delete_credential() {
-            Ok(()) => Ok(()),
-            Err(keyring::Error::NoEntry) => Ok(()), // already gone
-            Err(e) => Err(format!("Failed to delete secret: {}", e)),
-        }
-    }
+    platform_store().delete(key)
 }
 
 /// Build the keychain key for a connection password.
@@ -283,5 +282,23 @@ mod tests {
         // The parser trims surrounding whitespace before checking braces.
         let err = resolve_secret_ref("   plain   ").expect_err("must reject");
         assert!(err.contains("not a secret reference"));
+    }
+
+    #[test]
+    fn per_item_store_keeps_each_secret_in_its_own_item() {
+        let items = item_store::MemoryItems::default();
+        let store = PerItemStore(items.clone());
+        let key = "conn:a:password";
+
+        store.store(key, "a").unwrap();
+        assert_eq!(items.peek(SERVICE, key).as_deref(), Some("a"));
+        assert_eq!(store.get(key).unwrap().as_deref(), Some("a"));
+
+        store.delete(key).unwrap();
+        assert_eq!(items.peek(SERVICE, key), None);
+        assert_eq!(store.get(key).unwrap(), None);
+        store
+            .delete(key)
+            .expect("deleting a missing item is a no-op");
     }
 }
