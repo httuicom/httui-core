@@ -56,19 +56,17 @@ pub fn parse_remote_url(url: &str) -> Option<ParsedRemote> {
         // SSH: git@host:owner/repo[.git]
         let (h, p) = stripped.split_once(':')?;
         (h.to_string(), p.to_string())
-    } else if let Some(stripped) = trimmed
-        .strip_prefix("https://")
-        .or_else(|| trimmed.strip_prefix("http://"))
-        .or_else(|| trimmed.strip_prefix("ssh://"))
-        .or_else(|| trimmed.strip_prefix("git://"))
-    {
+    } else {
         // <scheme>://[user@]host[:port]/owner/repo[.git]
+        let stripped = trimmed
+            .strip_prefix("https://")
+            .or_else(|| trimmed.strip_prefix("http://"))
+            .or_else(|| trimmed.strip_prefix("ssh://"))
+            .or_else(|| trimmed.strip_prefix("git://"))?;
         let (h, p) = stripped.split_once('/')?;
         let h = h.split('@').next_back().unwrap_or(h);
         let h = h.split(':').next().unwrap_or(h);
         (h.to_string(), p.to_string())
-    } else {
-        return None;
     };
 
     let cleaned_path = path.trim_start_matches('/').trim_end_matches('/');
