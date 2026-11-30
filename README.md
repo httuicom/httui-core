@@ -15,6 +15,8 @@ This crate is consumed by:
 - `executor/` — HTTP and DB executors with streaming, cancellation, cookies
 - `db/` — connection pools, schema cache, dialects (PostgreSQL, MySQL, SQLite)
 - `git/` — git operations (clone, push, pull, conflict resolution)
+- `lsp/` — `httui-lsp` client plumbing: binary lookup, Content-Length
+  framing, process transport, JSON-RPC client
 - `secrets/` — OS keychain integration
 - `vault_config/` — TOML config files
 - `references/` — block reference parsing and resolution
