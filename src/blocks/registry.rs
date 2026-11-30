@@ -7,7 +7,7 @@ use std::collections::HashMap;
 /// dispatch. The registry decouples the surface form from the executor key,
 /// letting new block types and dialects register without touching the runner.
 ///
-/// Defaults shipped with the core: `http` and the `db` family
+/// Defaults shipped with the core: `http`, `shell` and the `db` family
 /// (`db`, `db-postgres`, `db-mysql`, `db-sqlite` → `db`).
 pub struct BlockTypeRegistry {
     aliases: HashMap<String, String>,
@@ -29,6 +29,7 @@ impl BlockTypeRegistry {
         r.register_alias("db-postgres", "db");
         r.register_alias("db-mysql", "db");
         r.register_alias("db-sqlite", "db");
+        r.register_alias("shell", "shell");
         r
     }
 

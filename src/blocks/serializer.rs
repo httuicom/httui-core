@@ -12,6 +12,8 @@ use crate::blocks::parser::ParsedBlock;
 ///   form documented in `src/lib/blocks/db-fence.ts`.
 /// - `http` — info string `<type> [alias=…] [displayMode=…]`,
 ///   body is `params` rendered as compact JSON.
+/// - `shell` — info string `shell [alias=…] [cwd=…] [timeout=…] [output=…] [display=…]`,
+///   body is the command in `params.command` (see `shell_fence`).
 /// - Unknown types — same as http (JSON body fallback). New block
 ///   types can ship without a dedicated serializer until their fence
 ///   shape is finalized.
@@ -20,6 +22,8 @@ pub fn serialize_block(block: &ParsedBlock) -> String {
         serialize_db_block(block)
     } else if block.block_type == "http" {
         serialize_http_block(block)
+    } else if block.block_type == crate::blocks::shell_fence::SHELL_BLOCK_TYPE {
+        crate::blocks::shell_fence::serialize_shell_block(block)
     } else {
         serialize_json_block(block)
     }

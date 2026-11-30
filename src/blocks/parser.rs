@@ -13,7 +13,14 @@ pub struct ParsedBlock {
 }
 
 /// Known executable block types.
-const EXECUTABLE_TYPES: &[&str] = &["http", "db", "db-postgres", "db-mysql", "db-sqlite"];
+const EXECUTABLE_TYPES: &[&str] = &[
+    "http",
+    "db",
+    "db-postgres",
+    "db-mysql",
+    "db-sqlite",
+    super::shell_fence::SHELL_BLOCK_TYPE,
+];
 
 /// Parse all executable blocks from a markdown string.
 ///
@@ -21,6 +28,7 @@ const EXECUTABLE_TYPES: &[&str] = &["http", "db", "db-postgres", "db-mysql", "db
 ///
 /// Supported body formats per block type:
 /// - `http`: HTTP-message body (post-redesign) or legacy JSON shim.
+/// - `shell`: the body is the command; see [`super::shell_fence`].
 /// - `db-*`: heuristically detects legacy JSON body vs. raw SQL body.
 ///   - Legacy: body starts with `{` and parses as JSON containing a string `query` field.
 ///     `params` is the JSON as-is.
@@ -59,6 +67,8 @@ pub fn parse_blocks(markdown: &str) -> Vec<ParsedBlock> {
                     parse_db_body(&body, &attrs)
                 } else if block_type == "http" {
                     parse_http_body(&body, &attrs)
+                } else if block_type == super::shell_fence::SHELL_BLOCK_TYPE {
+                    super::shell_fence::parse_shell_body(&body, &attrs)
                 } else {
                     serde_json::from_str(&body).unwrap_or(serde_json::Value::Null)
                 };
