@@ -71,6 +71,23 @@ pub fn compute_http_cache_hash(
     let full_text =
         [method_up, canonical_url, headers_joined, body.to_string()].join("\n__SEP__\n");
 
+    compute_block_hash(&with_referenced_env(full_text, env_vars), None, None)
+}
+
+/// Cache hash for a shell block: its cwd and command, plus the values of
+/// the env vars they reference, folded in like the HTTP hash.
+pub fn compute_shell_cache_hash(
+    command: &str,
+    cwd: &str,
+    env_vars: &HashMap<String, String>,
+) -> String {
+    let full_text = ["shell", cwd, command].join("\n__SEP__\n");
+    compute_block_hash(&with_referenced_env(full_text, env_vars), None, None)
+}
+
+/// Append `__ENV__\nK=V…` (sorted) for the env vars `full_text` references
+/// as `{{K}}`, so changing one of their values changes the hash.
+fn with_referenced_env(full_text: String, env_vars: &HashMap<String, String>) -> String {
     let mut used: Vec<(&String, &String)> = env_vars
         .iter()
         .filter(|(k, _)| full_text.contains(&format!("{{{{{k}}}}}")))
@@ -81,12 +98,11 @@ pub fn compute_http_cache_hash(
         .map(|(k, v)| format!("{k}={v}"))
         .collect::<Vec<_>>()
         .join("\n");
-    let keyed = if env_block.is_empty() {
+    if env_block.is_empty() {
         full_text
     } else {
         format!("{full_text}\n__ENV__\n{env_block}")
-    };
-    compute_block_hash(&keyed, None, None)
+    }
 }
 
 /// Same `encodeURIComponent` semantics the JS hash uses. Reserved
@@ -580,5 +596,39 @@ mod tests {
         assert_eq!(encode_uri_component("hello world"), "hello%20world");
         assert_eq!(encode_uri_component("a&b=c"), "a%26b%3Dc");
         assert_eq!(encode_uri_component("á"), "%C3%A1");
+    }
+
+    #[test]
+    fn shell_hash_follows_command_cwd_and_referenced_env() {
+        let mut envs = HashMap::new();
+        envs.insert("NS".to_string(), "prod".to_string());
+        envs.insert("OTHER".to_string(), "x".to_string());
+        let base = compute_shell_cache_hash("kubectl get pods -n {{NS}}", "~/infra", &envs);
+        assert_eq!(
+            base,
+            compute_shell_cache_hash("kubectl get pods -n {{NS}}", "~/infra", &envs),
+            "deterministic"
+        );
+        assert_ne!(
+            base,
+            compute_shell_cache_hash("kubectl get pods", "~/infra", &envs)
+        );
+        assert_ne!(
+            base,
+            compute_shell_cache_hash("kubectl get pods -n {{NS}}", ".", &envs)
+        );
+        let mut changed = envs.clone();
+        changed.insert("NS".to_string(), "staging".to_string());
+        assert_ne!(
+            base,
+            compute_shell_cache_hash("kubectl get pods -n {{NS}}", "~/infra", &changed)
+        );
+        let mut unrelated = envs.clone();
+        unrelated.insert("OTHER".to_string(), "y".to_string());
+        assert_eq!(
+            base,
+            compute_shell_cache_hash("kubectl get pods -n {{NS}}", "~/infra", &unrelated),
+            "unreferenced vars don't count"
+        );
     }
 }

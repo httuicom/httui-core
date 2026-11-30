@@ -1,5 +1,6 @@
 pub mod db;
 pub mod http;
+pub mod shell;
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};

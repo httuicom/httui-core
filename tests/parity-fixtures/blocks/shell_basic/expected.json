@@ -1,0 +1,24 @@
+{
+  "blocks": [
+    {
+      "block_type": "shell",
+      "alias": "pods",
+      "display_mode": null,
+      "params": {
+        "command": "kubectl get pods -n {{NAMESPACE}} -o json",
+        "cwd": "~/infra",
+        "timeout_ms": 60000,
+        "output": "json"
+      }
+    },
+    {
+      "block_type": "shell",
+      "alias": null,
+      "display_mode": null,
+      "params": {
+        "command": "echo one\necho \"two {{TOKEN}}\"",
+        "cwd": "."
+      }
+    }
+  ]
+}
