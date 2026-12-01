@@ -16,6 +16,7 @@ pub mod explain;
 pub mod frontmatter;
 pub mod fs;
 pub mod git;
+pub mod lsp;
 pub mod paths;
 pub mod preflight;
 pub mod references;
